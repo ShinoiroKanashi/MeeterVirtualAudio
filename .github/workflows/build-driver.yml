@@ -1,0 +1,98 @@
+name: Build MeeterVirtualAudio Driver
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        configuration: [ Release ]
+        platform: [ x64 ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Install Windows Driver Kit (WDK)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install windowsdriverkit11 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build MeeterVirtualAudio.sys & package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stampDate = (Get-Date).ToUniversalTime().ToString('MM/dd/yyyy')
+          msbuild "MeeterVirtualAudio.sln" `
+            /p:Configuration=${{ matrix.configuration }} `
+            /p:Platform=${{ matrix.platform }} `
+            /p:StampInf=true `
+            /p:InfVerif_Enable=true `
+            /p:DriverTargetPlatform="Windows Driver" `
+            /p:SignMode=Off
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Collect driver package files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = "artifacts\MeeterVirtualAudio-${{ matrix.configuration }}-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $sys = Get-ChildItem -Recurse -Filter "MeeterVirtualAudio.sys" | Select-Object -First 1
+          $inf = Get-ChildItem -Recurse -Filter "MeeterVirtualAudio.inf" | Select-Object -First 1
+          $cat = Get-ChildItem -Recurse -Filter "MeeterVirtualAudio.cat" | Select-Object -First 1
+
+          if (-not $sys) { throw "MeeterVirtualAudio.sys was not produced!" }
+          if (-not $inf) { throw "MeeterVirtualAudio.inf was not produced!" }
+
+          Copy-Item $sys.FullName $outDir -Force
+          Copy-Item $inf.FullName $outDir -Force
+          if ($cat) {
+            Copy-Item $cat.FullName $outDir -Force
+          } else {
+            Write-Host "Running Inf2Cat to generate MeeterVirtualAudio.cat..."
+            $inf2cat = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $inf2cat) { throw "Inf2Cat.exe not found in WDK bin!" }
+            & $inf2cat /driver:$outDir /os:10_VB_X64,10_CO_X64,10_NI_X64,10_GE_X64
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          Get-ChildItem $outDir | Format-Table Name, Length
+
+      - name: Upload unsigned driver package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeeterVirtualAudio-${{ matrix.configuration }}-${{ matrix.platform }}
+          path: artifacts\MeeterVirtualAudio-${{ matrix.configuration }}-${{ matrix.platform }}\*
+          if-no-files-found: error
+
+      # Optional: enable after your open-source repo is approved by SignPath Foundation
+      # (https://signpath.org/ - free code signing for open-source projects).
+      # Add secrets/vars in GitHub Settings -> Secrets and variables -> Actions:
+      #   Secret: SIGNPATH_API_TOKEN
+      #   Var:    SIGNPATH_ORG_ID, SIGNPATH_PROJECT_SLUG
+      #
+      # - name: Submit signing request to SignPath
+      #   if: github.event_name == 'push' && vars.SIGNPATH_ORG_ID != ''
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: ${{ vars.SIGNPATH_ORG_ID }}
+      #     project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+      #     signing-policy-slug: release-signing
+      #     github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      #     wait-for-completion: true
+      #     output-artifact-directory: signed-output

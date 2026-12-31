@@ -1,0 +1,25 @@
+/*++
+
+Module Name:
+
+    MeeterVirtualAudio.rc
+
+Abstract:
+
+    Version resource for MeeterVirtualAudio kernel virtual audio driver.
+
+--*/
+
+#include <windows.h>
+#include <ntverp.h>
+
+#define VER_FILETYPE                VFT_DRV
+#define VER_FILESUBTYPE             VFT2_DRV_SOUND
+#define VER_FILEDESCRIPTION_STR     "Meeter Virtual Audio Driver"
+#define VER_INTERNALNAME_STR        "MeeterVirtualAudio.sys"
+#define VER_ORIGINALFILENAME_STR    "MeeterVirtualAudio.sys"
+
+#define VER_LEGALCOPYRIGHT_YEARS    "2026"
+#define VER_LEGALCOPYRIGHT_STR      "Copyright (C) Meeter Project " VER_LEGALCOPYRIGHT_YEARS
+
+#include "common.ver"
