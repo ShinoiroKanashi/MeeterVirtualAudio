@@ -89,8 +89,6 @@ jobs:
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
             /p:WindowsTargetPlatformVersion="$env:WDK_VER" `
-            /p:DDK_INC_PATH="$env:DDK_INC" `
-            /p:DDK_LIB_PATH="$env:DDK_LIB" `
             /p:StampInf=true `
             /p:RunInfVerif=false `
             /p:EnableInfVerif=false `
