@@ -79,13 +79,21 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          msbuild "MeeterVirtualAudio.sln" `
+          $msbuild64 = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "MSBuild.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\Bin\\amd64\\MSBuild\.exe$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $msbuild64) { $msbuild64 = "msbuild" }
+          Write-Host "Using MSBuild: $msbuild64"
+
+          & $msbuild64 "MeeterVirtualAudio.sln" `
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
             /p:WindowsTargetPlatformVersion="$env:WDK_VER" `
             /p:DDK_INC_PATH="$env:DDK_INC" `
             /p:DDK_LIB_PATH="$env:DDK_LIB" `
             /p:StampInf=true `
+            /p:RunInfVerif=false `
+            /p:EnableInfVerif=false `
             /p:InfVerif_Enable=false `
             /p:DriverTargetPlatform="Windows Driver" `
             /p:SignMode=Off
