@@ -64,3 +64,17 @@ pnputil /delete-driver oemXX.inf /uninstall /force
 ## Лицензия
 - Свой код и изменения (`LoopbackBuffer.*`, конфигурация `MeeterVirtualAudio`, workflow): **MIT License** (`LICENSE`).
 - Код на базе Microsoft Windows Driver Samples (`SysVAD`): **Microsoft Public License (MS-PL)** (`THIRD_PARTY_NOTICES.md`).
+
+---
+
+## Code Signing Policy (SignPath Foundation)
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Maintainers & Approvers:** ShinoiroKanashi (`https://github.com/ShinoiroKanashi`)
+- **Build System:** Reproducible automated builds from this public repository via GitHub Actions (`.github/workflows/build-driver.yml`).
+- **Source Code:** All binaries submitted for signing are built directly from unmodified source code committed to `main` in this repository.
+
+## Privacy Policy
+
+`MeeterVirtualAudio` is a purely local kernel-mode virtual audio driver. It does **not** perform any network communication, collect telemetry, track usage, or transmit personal or audio data outside the user's computer.
