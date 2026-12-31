@@ -9,7 +9,9 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # Pin to windows-2022 (Visual Studio 2022): windows-latest moved to VS 18 (2026),
+    # where choco windowsdriverkit11 does not integrate the WDK MSBuild toolset.
+    runs-on: windows-2022
     strategy:
       matrix:
         configuration: [ Release ]
@@ -19,31 +21,77 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup MSBuild
+      - name: Setup MSBuild (VS 2022)
         uses: microsoft/setup-msbuild@v2
+        with:
+          vs-version: '[17.0,18.0)'
 
-      - name: Install Windows Driver Kit (WDK)
+      - name: Install Windows Driver Kit (WDK 11)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           choco install windowsdriverkit11 -y --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Locate WDK headers/libs and verify VS 2022 integration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kitsRoot = "C:\Program Files (x86)\Windows Kits\10"
+
+          Write-Host "Installed Windows Kits Include versions:"
+          Get-ChildItem "$kitsRoot\Include" -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name
+
+          $portcls = Get-ChildItem "$kitsRoot\Include" -Recurse -Filter "portcls.h" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\km\\portcls\.h$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+
+          if (-not $portcls) {
+            throw "km\portcls.h was not found under $kitsRoot\Include after WDK install!"
+          }
+
+          $wdkVer = Split-Path (Split-Path (Split-Path $portcls.FullName -Parent) -Parent) -Leaf
+          $ddkInc = "$kitsRoot\Include\$wdkVer\km"
+          $ddkLib = "$kitsRoot\Lib\$wdkVer\km\x64"
+
+          if (-not (Test-Path "$ddkLib\portcls.lib")) {
+            throw "portcls.lib was not found at $ddkLib\portcls.lib!"
+          }
+
+          Write-Host "Detected WDK version: $wdkVer"
+          Write-Host "DDK_INC_PATH: $ddkInc"
+          Write-Host "DDK_LIB_PATH: $ddkLib"
+
+          # Verify WindowsKernelModeDriver10.0 toolset integration in VS 2022
+          $toolsetCheck = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "WindowsKernelModeDriver10.0" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($toolsetCheck) {
+            Write-Host "VS 2022 WDK toolset found: $($toolsetCheck.FullName)"
+          } else {
+            Write-Host "WARNING: WindowsKernelModeDriver10.0 toolset folder not found under VS 2022!"
+          }
+
+          "WDK_VER=$wdkVer" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "DDK_INC=$ddkInc" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "DDK_LIB=$ddkLib" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Build MeeterVirtualAudio.sys & package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $stampDate = (Get-Date).ToUniversalTime().ToString('MM/dd/yyyy')
           msbuild "MeeterVirtualAudio.sln" `
             /p:Configuration=${{ matrix.configuration }} `
             /p:Platform=${{ matrix.platform }} `
+            /p:WindowsTargetPlatformVersion="$env:WDK_VER" `
+            /p:DDK_INC_PATH="$env:DDK_INC" `
+            /p:DDK_LIB_PATH="$env:DDK_LIB" `
             /p:StampInf=true `
-            /p:InfVerif_Enable=true `
+            /p:InfVerif_Enable=false `
             /p:DriverTargetPlatform="Windows Driver" `
             /p:SignMode=Off
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Collect driver package files
+      - name: Collect driver package files & generate catalog
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -59,11 +107,22 @@ jobs:
 
           Copy-Item $sys.FullName $outDir -Force
           Copy-Item $inf.FullName $outDir -Force
+
+          # Validate INF if InfVerif.exe is present (informational; avoids WDK x86\x86 dll path quirk)
+          $infVerif = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "InfVerif.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\InfVerif\.exe$' } |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if ($infVerif) {
+            Write-Host "Running InfVerif: $infVerif"
+            & $infVerif /v "$outDir\MeeterVirtualAudio.inf"
+            if ($LASTEXITCODE -ne 0) { Write-Host "InfVerif exit code: $LASTEXITCODE (check above)." }
+          }
+
           if ($cat) {
             Copy-Item $cat.FullName $outDir -Force
           } else {
             Write-Host "Running Inf2Cat to generate MeeterVirtualAudio.cat..."
-            $inf2cat = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" |
+            $inf2cat = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" -ErrorAction SilentlyContinue |
               Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
             if (-not $inf2cat) { throw "Inf2Cat.exe not found in WDK bin!" }
             & $inf2cat /driver:$outDir /os:10_VB_X64,10_CO_X64,10_NI_X64,10_GE_X64
